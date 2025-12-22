@@ -1,6 +1,6 @@
 import { ipcMain, BrowserWindow } from 'electron';
 import { IPC_CHANNELS, AUTO_BUILD_PATHS } from '../../../shared/constants';
-import type { IPCResult, WorktreeStatus, WorktreeDiff, WorktreeDiffFile, WorktreeMergeResult, WorktreeDiscardResult, WorktreeListResult, WorktreeListItem } from '../../../shared/types';
+import type { IPCResult, WorktreeStatus, WorktreeDiff, WorktreeDiffFile, WorktreeMergeResult, WorktreeDiscardResult, WorktreeListResult, WorktreeListItem, OrbStackService } from '../../../shared/types';
 import path from 'path';
 import { existsSync, readdirSync, statSync, readFileSync } from 'fs';
 import { execSync, spawn, spawnSync } from 'child_process';
@@ -10,6 +10,102 @@ import { getEffectiveSourcePath } from '../../auto-claude-updater';
 import { getProfileEnv } from '../../rate-limit-detector';
 import { findTaskAndProject } from './shared';
 import { findPythonCommand, parsePythonCommand } from '../../python-detector';
+
+/**
+ * Find a docker-compose file in the given directory
+ * Checks multiple common variants
+ */
+function findComposeFile(projectDir: string): string | null {
+  const candidates = [
+    'docker-compose.yml',
+    'docker-compose.yaml',
+    'compose.yml',
+    'compose.yaml',
+    'docker-compose.dev.yml'
+  ];
+
+  for (const candidate of candidates) {
+    const composePath = path.join(projectDir, candidate);
+    if (existsSync(composePath)) {
+      return composePath;
+    }
+  }
+  return null;
+}
+
+/**
+ * Parse service names from a docker-compose file
+ * Uses simple regex parsing to extract service names under the 'services:' key
+ */
+function parseComposeServices(composePath: string): string[] {
+  try {
+    const content = readFileSync(composePath, 'utf-8');
+    const services: string[] = [];
+
+    // Find the services section and extract service names
+    // Services are defined as top-level keys under 'services:'
+    const lines = content.split('\n');
+    let inServicesSection = false;
+    let servicesIndent = -1;
+
+    for (const line of lines) {
+      // Check if we're entering the services section
+      if (line.match(/^services:\s*$/)) {
+        inServicesSection = true;
+        continue;
+      }
+
+      // If we're not in services section, skip
+      if (!inServicesSection) continue;
+
+      // Check if line is a top-level key (ends with :) - a service definition
+      const serviceMatch = line.match(/^(\s+)([a-zA-Z0-9_-]+):\s*(?:#.*)?$/);
+      if (serviceMatch) {
+        const indent = serviceMatch[1].length;
+        const serviceName = serviceMatch[2];
+
+        // First service sets the expected indent level
+        if (servicesIndent === -1) {
+          servicesIndent = indent;
+        }
+
+        // If this is at the service indent level, it's a service name
+        if (indent === servicesIndent) {
+          services.push(serviceName);
+        }
+      }
+
+      // Check if we're exiting the services section (another top-level key)
+      if (inServicesSection && servicesIndent !== -1) {
+        const topLevelMatch = line.match(/^[a-zA-Z0-9_-]+:\s*$/);
+        if (topLevelMatch) {
+          break; // Exit services section
+        }
+      }
+    }
+
+    return services;
+  } catch (e) {
+    console.warn('[parseComposeServices] Failed to parse docker-compose file:', e);
+    return [];
+  }
+}
+
+/**
+ * Generate a URL-safe slug from a project name
+ * Converts to lowercase and replaces non-alphanumeric chars with hyphens
+ */
+function generateProjectSlug(projectPath: string): string {
+  const projectName = path.basename(projectPath);
+  return projectName.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+}
+
+/**
+ * Build an OrbStack URL for a service
+ */
+function buildOrbStackUrl(service: string, projectSlug: string): string {
+  return `http://${service}.${projectSlug}.orb.local`;
+}
 
 /**
  * Read the stored base branch from task_metadata.json
@@ -996,6 +1092,60 @@ export function registerWorktreeHandlers(
         return {
           success: false,
           error: error instanceof Error ? error.message : 'Failed to list worktrees'
+        };
+      }
+    }
+  );
+
+  /**
+   * Get OrbStack services for a task's project
+   * Discovers services from docker-compose.yml and constructs OrbStack URLs
+   * Falls back to project name if no docker-compose file exists
+   */
+  ipcMain.handle(
+    IPC_CHANNELS.TASK_GET_ORBSTACK_SERVICES,
+    async (_, taskId: string): Promise<IPCResult<OrbStackService[]>> => {
+      try {
+        const { task, project } = findTaskAndProject(taskId);
+        if (!task || !project) {
+          return { success: false, error: 'Task not found' };
+        }
+
+        const projectSlug = generateProjectSlug(project.path);
+        const services: OrbStackService[] = [];
+
+        // Look for docker-compose file
+        const composePath = findComposeFile(project.path);
+
+        if (composePath) {
+          // Parse services from docker-compose file
+          const serviceNames = parseComposeServices(composePath);
+
+          if (serviceNames.length > 0) {
+            // Create OrbStack service entries for each service
+            for (const serviceName of serviceNames) {
+              services.push({
+                name: serviceName,
+                url: buildOrbStackUrl(serviceName, projectSlug)
+              });
+            }
+          }
+        }
+
+        // Fallback: if no services found, use project name as default
+        if (services.length === 0) {
+          services.push({
+            name: projectSlug,
+            url: buildOrbStackUrl(projectSlug, projectSlug)
+          });
+        }
+
+        return { success: true, data: services };
+      } catch (error) {
+        console.error('Failed to get OrbStack services:', error);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to get OrbStack services'
         };
       }
     }
