@@ -13,6 +13,7 @@
  */
 
 import type { BrowserWindow } from 'electron';
+import type { PythonEnvManager } from '../python-env-manager';
 import { registerContextHandlers } from './context';
 
 export { registerContextHandlers };
@@ -20,10 +21,12 @@ export { registerContextHandlers };
 /**
  * Register all context-related IPC handlers
  *
+ * @param pythonEnvManager - Python environment manager instance
  * @param getMainWindow - Function that returns the main BrowserWindow instance
  */
 export function setupContextHandlers(
+  pythonEnvManager: PythonEnvManager,
   getMainWindow: () => BrowserWindow | null
 ): void {
-  registerContextHandlers(getMainWindow);
+  registerContextHandlers(pythonEnvManager, getMainWindow);
 }

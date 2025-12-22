@@ -67,5 +67,13 @@ export const workspaceMock = {
     data: {
       worktrees: []
     }
+  }),
+
+  getOrbStackServices: async () => ({
+    success: true,
+    data: [
+      { name: 'web', url: 'http://web.mock-project.orb.local' },
+      { name: 'api', url: 'http://api.mock-project.orb.local' }
+    ]
   })
 };

@@ -108,6 +108,12 @@ import type {
   GitHubInvestigationStatus
 } from './integrations';
 
+// OrbStack service type for browser preview feature
+export interface OrbStackService {
+  name: string;
+  url: string;
+}
+
 // Electron API exposed via contextBridge
 // Tab state interface (persisted in main process)
 export interface TabState {
@@ -150,6 +156,7 @@ export interface ElectronAPI {
   mergeWorktreePreview: (taskId: string) => Promise<IPCResult<WorktreeMergeResult>>;
   discardWorktree: (taskId: string) => Promise<IPCResult<WorktreeDiscardResult>>;
   listWorktrees: (projectId: string) => Promise<IPCResult<WorktreeListResult>>;
+  getOrbStackServices: (taskId: string) => Promise<IPCResult<OrbStackService[]>>;
 
   // Task archive operations
   archiveTasks: (projectId: string, taskIds: string[], version?: string) => Promise<IPCResult<boolean>>;
