@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react';
 import {
   GitBranch,
   FileCode,
@@ -12,16 +13,24 @@ import {
   AlertTriangle,
   CheckCircle,
   GitCommit,
-  Terminal
+  Terminal,
+  Globe,
+  ChevronDown
 } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Checkbox } from '../../ui/checkbox';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '../../ui/dropdown-menu';
 import { cn } from '../../../lib/utils';
-import type { Task, WorktreeStatus, MergeConflict, MergeStats, GitConflictInfo } from '../../../../shared/types';
+import type { Task, WorktreeStatus as WorktreeStatusType, MergeConflict, MergeStats, GitConflictInfo, OrbStackService } from '../../../../shared/types';
 
 interface WorkspaceStatusProps {
   task: Task;
-  worktreeStatus: WorktreeStatus;
+  worktreeStatus: WorktreeStatusType;
   workspaceError: string | null;
   stageOnly: boolean;
   mergePreview: { files: string[]; conflicts: MergeConflict[]; summary: MergeStats; gitConflicts?: GitConflictInfo; uncommittedChanges?: { hasChanges: boolean; files: string[]; count: number } | null } | null;
@@ -55,6 +64,29 @@ export function WorkspaceStatus({
   onStageOnlyChange,
   onMerge
 }: WorkspaceStatusProps) {
+  // State for OrbStack services
+  const [orbStackServices, setOrbStackServices] = useState<OrbStackService[]>([]);
+
+  // Fetch OrbStack services when component mounts
+  useEffect(() => {
+    const fetchServices = async () => {
+      try {
+        const result = await window.electronAPI.getOrbStackServices(task.id);
+        if (result.success && result.data) {
+          setOrbStackServices(result.data);
+        }
+      } catch {
+        // Silently fail - button just won't appear if services can't be fetched
+      }
+    };
+    fetchServices();
+  }, [task.id]);
+
+  // Handle opening a service URL in the browser
+  const handleOpenInBrowser = (service: OrbStackService) => {
+    window.electronAPI.openExternal(service.url);
+  };
+
   const hasGitConflicts = mergePreview?.gitConflicts?.hasConflicts;
   const hasUncommittedChanges = mergePreview?.uncommittedChanges?.hasChanges;
   const uncommittedCount = mergePreview?.uncommittedChanges?.count || 0;
@@ -103,6 +135,44 @@ export function WorkspaceStatus({
               >
                 <Terminal className="h-3.5 w-3.5" />
               </Button>
+            )}
+            {/* Open in Browser button - single service or dropdown for multiple */}
+            {orbStackServices.length === 1 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => handleOpenInBrowser(orbStackServices[0])}
+                className="h-7 px-2"
+                title={`Open ${orbStackServices[0].name} in browser`}
+              >
+                <Globe className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            {orbStackServices.length > 1 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2"
+                    title="Open in browser"
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    <ChevronDown className="h-3 w-3 ml-0.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {orbStackServices.map((service) => (
+                    <DropdownMenuItem
+                      key={service.name}
+                      onClick={() => handleOpenInBrowser(service)}
+                    >
+                      <ExternalLink className="h-3.5 w-3.5 mr-2" />
+                      {service.name}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
         </div>
