@@ -39,6 +39,7 @@ export const IPC_CHANNELS = {
   TASK_LIST_WORKTREES: 'task:listWorktrees',
   TASK_ARCHIVE: 'task:archive',
   TASK_UNARCHIVE: 'task:unarchive',
+  TASK_GET_ORBSTACK_SERVICES: 'task:getOrbStackServices',  // Get OrbStack services for browser preview
 
   // Task events (main -> renderer)
   TASK_PROGRESS: 'task:progress',
