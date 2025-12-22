@@ -50,6 +50,7 @@ export interface TaskAPI {
   mergeWorktreePreview: (taskId: string) => Promise<IPCResult<import('../../shared/types').WorktreeMergeResult>>;
   discardWorktree: (taskId: string) => Promise<IPCResult<import('../../shared/types').WorktreeDiscardResult>>;
   listWorktrees: (projectId: string) => Promise<IPCResult<import('../../shared/types').WorktreeListResult>>;
+  getOrbStackServices: (taskId: string) => Promise<IPCResult<import('../../shared/types').OrbStackService[]>>;
   archiveTasks: (projectId: string, taskIds: string[], version?: string) => Promise<IPCResult<boolean>>;
   unarchiveTasks: (projectId: string, taskIds: string[]) => Promise<IPCResult<boolean>>;
 
@@ -138,6 +139,9 @@ export const createTaskAPI = (): TaskAPI => ({
 
   listWorktrees: (projectId: string): Promise<IPCResult<import('../../shared/types').WorktreeListResult>> =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_LIST_WORKTREES, projectId),
+
+  getOrbStackServices: (taskId: string): Promise<IPCResult<import('../../shared/types').OrbStackService[]>> =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_GET_ORBSTACK_SERVICES, taskId),
 
   archiveTasks: (projectId: string, taskIds: string[], version?: string): Promise<IPCResult<boolean>> =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_ARCHIVE, projectId, taskIds, version),
