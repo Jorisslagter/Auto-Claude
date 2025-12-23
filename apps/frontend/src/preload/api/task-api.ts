@@ -51,6 +51,13 @@ export interface TaskAPI {
   discardWorktree: (taskId: string) => Promise<IPCResult<import('../../shared/types').WorktreeDiscardResult>>;
   listWorktrees: (projectId: string) => Promise<IPCResult<import('../../shared/types').WorktreeListResult>>;
   getOrbStackServices: (taskId: string) => Promise<IPCResult<import('../../shared/types').OrbStackService[]>>;
+  checkOrbStackAvailability: (taskId: string) => Promise<IPCResult<import('../../shared/types').DockerRuntimeInfo>>;
+  getOrbStackServiceStatus: (taskId: string, serviceName: string) => Promise<IPCResult<{
+    status: 'running' | 'stopped' | 'starting' | 'stopping' | 'unknown';
+    available: boolean;
+  }>>;
+  startOrbStackService: (taskId: string, serviceName: string) => Promise<IPCResult<{ success: boolean; message: string }>>;
+  stopOrbStackService: (taskId: string, serviceName: string) => Promise<IPCResult<{ success: boolean; message: string }>>;
   archiveTasks: (projectId: string, taskIds: string[], version?: string) => Promise<IPCResult<boolean>>;
   unarchiveTasks: (projectId: string, taskIds: string[]) => Promise<IPCResult<boolean>>;
 
@@ -142,6 +149,21 @@ export const createTaskAPI = (): TaskAPI => ({
 
   getOrbStackServices: (taskId: string): Promise<IPCResult<import('../../shared/types').OrbStackService[]>> =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_GET_ORBSTACK_SERVICES, taskId),
+
+  checkOrbStackAvailability: (taskId: string): Promise<IPCResult<import('../../shared/types').DockerRuntimeInfo>> =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_ORBSTACK_CHECK_AVAILABILITY, taskId),
+
+  getOrbStackServiceStatus: (taskId: string, serviceName: string): Promise<IPCResult<{
+    status: 'running' | 'stopped' | 'starting' | 'stopping' | 'unknown';
+    available: boolean;
+  }>> =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_ORBSTACK_GET_SERVICE_STATUS, taskId, serviceName),
+
+  startOrbStackService: (taskId: string, serviceName: string): Promise<IPCResult<{ success: boolean; message: string }>> =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_ORBSTACK_START_SERVICE, taskId, serviceName),
+
+  stopOrbStackService: (taskId: string, serviceName: string): Promise<IPCResult<{ success: boolean; message: string }>> =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_ORBSTACK_STOP_SERVICE, taskId, serviceName),
 
   archiveTasks: (projectId: string, taskIds: string[], version?: string): Promise<IPCResult<boolean>> =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_ARCHIVE, projectId, taskIds, version),

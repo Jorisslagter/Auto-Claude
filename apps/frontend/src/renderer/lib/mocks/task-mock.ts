@@ -2,7 +2,7 @@
  * Mock implementation for task operations
  */
 
-import type { TaskRecoveryOptions } from '../../../shared/types';
+import type { TaskRecoveryOptions, OrbStackService, IPCResult } from '../../../shared/types';
 import { mockTasks } from './mock-data';
 
 export const taskMock = {
@@ -73,6 +73,45 @@ export const taskMock = {
   }),
 
   checkTaskRunning: async () => ({ success: true, data: false }),
+
+  // OrbStack/Docker service management
+  getOrbStackServices: async (): Promise<IPCResult<OrbStackService[]>> => ({
+    success: true,
+    data: []
+  }),
+
+  checkOrbStackAvailability: async () => ({
+    success: true,
+    data: {
+      hasOrb: false,
+      hasDocker: false,
+      runtime: 'none' as const
+    }
+  }),
+
+  getOrbStackServiceStatus: async () => ({
+    success: true,
+    data: {
+      status: 'unknown' as const,
+      available: false
+    }
+  }),
+
+  startOrbStackService: async () => ({
+    success: true,
+    data: {
+      success: true,
+      message: 'Service started (mock)'
+    }
+  }),
+
+  stopOrbStackService: async () => ({
+    success: true,
+    data: {
+      success: true,
+      message: 'Service stopped (mock)'
+    }
+  }),
 
   // Task logs operations
   getTaskLogs: async () => ({

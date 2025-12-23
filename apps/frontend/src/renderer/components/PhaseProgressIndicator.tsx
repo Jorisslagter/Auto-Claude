@@ -8,6 +8,7 @@ interface PhaseProgressIndicatorProps {
   phaseLogs?: TaskLogs | null;
   isStuck?: boolean;
   isRunning?: boolean;
+  isPermanentlyFailed?: boolean;
   className?: string;
 }
 
@@ -34,6 +35,7 @@ export function PhaseProgressIndicator({
   phaseLogs,
   isStuck = false,
   isRunning = false,
+  isPermanentlyFailed = false,
   className,
 }: PhaseProgressIndicatorProps) {
   // Calculate subtask-based progress (for coding phase)
@@ -194,7 +196,7 @@ export function PhaseProgressIndicator({
 
       {/* Phase steps indicator (shows overall flow) */}
       {(isRunning || phase !== 'idle') && (
-        <PhaseStepsIndicator currentPhase={phase} isStuck={isStuck} />
+        <PhaseStepsIndicator currentPhase={phase} isStuck={isStuck} isPermanentlyFailed={isPermanentlyFailed} />
       )}
     </div>
   );
@@ -206,9 +208,11 @@ export function PhaseProgressIndicator({
 function PhaseStepsIndicator({
   currentPhase,
   isStuck,
+  isPermanentlyFailed = false,
 }: {
   currentPhase: ExecutionPhase;
   isStuck: boolean;
+  isPermanentlyFailed?: boolean;
 }) {
   const phases: { key: ExecutionPhase; label: string }[] = [
     { key: 'planning', label: 'Plan' },
@@ -221,7 +225,8 @@ function PhaseStepsIndicator({
     const currentIndex = phaseOrder.indexOf(currentPhase);
     const phaseIndex = phaseOrder.indexOf(phaseKey);
 
-    if (currentPhase === 'failed') return 'failed';
+    // Only show failed state if permanently failed (not running)
+    if (isPermanentlyFailed && currentPhase === 'failed') return 'failed';
     if (currentPhase === 'complete') return 'complete';
     if (phaseKey === currentPhase || (phaseKey === 'qa_review' && currentPhase === 'qa_fixing')) {
       return isStuck ? 'stuck' : 'active';

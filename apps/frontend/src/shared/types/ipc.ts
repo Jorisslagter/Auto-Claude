@@ -112,6 +112,16 @@ import type {
 export interface OrbStackService {
   name: string;
   url: string;
+  status: 'running' | 'stopped' | 'starting' | 'stopping' | 'unknown';
+  available: boolean;  // Is Docker/OrbStack available?
+  port?: number;
+}
+
+// Docker runtime detection result
+export interface DockerRuntimeInfo {
+  hasOrb: boolean;      // OrbStack CLI available
+  hasDocker: boolean;   // Docker CLI available
+  runtime: 'orb' | 'docker' | 'none';  // Which to use
 }
 
 // Electron API exposed via contextBridge
@@ -157,6 +167,19 @@ export interface ElectronAPI {
   discardWorktree: (taskId: string) => Promise<IPCResult<WorktreeDiscardResult>>;
   listWorktrees: (projectId: string) => Promise<IPCResult<WorktreeListResult>>;
   getOrbStackServices: (taskId: string) => Promise<IPCResult<OrbStackService[]>>;
+  checkOrbStackAvailability: (taskId: string) => Promise<IPCResult<DockerRuntimeInfo>>;
+  getOrbStackServiceStatus: (taskId: string, serviceName: string) => Promise<IPCResult<{
+    status: 'running' | 'stopped' | 'starting' | 'stopping' | 'unknown';
+    available: boolean;
+  }>>;
+  startOrbStackService: (taskId: string, serviceName: string) => Promise<IPCResult<{
+    success: boolean;
+    message: string;
+  }>>;
+  stopOrbStackService: (taskId: string, serviceName: string) => Promise<IPCResult<{
+    success: boolean;
+    message: string;
+  }>>;
 
   // Task archive operations
   archiveTasks: (projectId: string, taskIds: string[], version?: string) => Promise<IPCResult<boolean>>;

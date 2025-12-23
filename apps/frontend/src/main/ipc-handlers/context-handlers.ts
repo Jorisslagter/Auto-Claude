@@ -28,5 +28,5 @@ export function setupContextHandlers(
   pythonEnvManager: PythonEnvManager,
   getMainWindow: () => BrowserWindow | null
 ): void {
-  registerContextHandlers(pythonEnvManager, getMainWindow);
+  registerContextHandlers(getMainWindow);
 }

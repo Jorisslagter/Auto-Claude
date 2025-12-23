@@ -1,6 +1,6 @@
 import { ipcMain, BrowserWindow } from 'electron';
 import { IPC_CHANNELS, AUTO_BUILD_PATHS } from '../../../shared/constants';
-import type { IPCResult, WorktreeStatus, WorktreeDiff, WorktreeDiffFile, WorktreeMergeResult, WorktreeDiscardResult, WorktreeListResult, WorktreeListItem, OrbStackService } from '../../../shared/types';
+import type { IPCResult, WorktreeStatus, WorktreeDiff, WorktreeDiffFile, WorktreeMergeResult, WorktreeDiscardResult, WorktreeListResult, WorktreeListItem, OrbStackService, DockerRuntimeInfo } from '../../../shared/types';
 import path from 'path';
 import { existsSync, readdirSync, statSync, readFileSync } from 'fs';
 import { execSync, spawn, spawnSync } from 'child_process';
@@ -37,18 +37,27 @@ function findComposeFile(projectDir: string): string | null {
  * Parse service names from a docker-compose file
  * Uses simple regex parsing to extract service names under the 'services:' key
  */
-function parseComposeServices(composePath: string): string[] {
+interface ComposeService {
+  name: string;
+  port?: number;           // Host port (for localhost URLs)
+  containerPort?: number;  // Container port (for .orb.local URLs)
+}
+
+function parseComposeServices(composePath: string): ComposeService[] {
   try {
     const content = readFileSync(composePath, 'utf-8');
-    const services: string[] = [];
+    const services: ComposeService[] = [];
 
-    // Find the services section and extract service names
-    // Services are defined as top-level keys under 'services:'
+    // Find the services section and extract service names with ports
     const lines = content.split('\n');
     let inServicesSection = false;
     let servicesIndent = -1;
+    let currentService: string | null = null;
+    let inPortsSection = false;
 
-    for (const line of lines) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+
       // Check if we're entering the services section
       if (line.match(/^services:\s*$/)) {
         inServicesSection = true;
@@ -71,7 +80,29 @@ function parseComposeServices(composePath: string): string[] {
 
         // If this is at the service indent level, it's a service name
         if (indent === servicesIndent) {
-          services.push(serviceName);
+          currentService = serviceName;
+          services.push({ name: serviceName });
+          inPortsSection = false;
+        } else if (currentService && serviceName === 'ports') {
+          // We found a ports section for the current service
+          inPortsSection = true;
+        }
+      }
+
+      // Extract port from ports section
+      if (inPortsSection && currentService) {
+        // Match port mapping like "5001:5000" or - "5001:5000"
+        // Format: "hostPort:containerPort"
+        const portMatch = line.match(/^\s*-\s*["']?(\d+):(\d+)["']?\s*$/);
+        if (portMatch) {
+          const hostPort = parseInt(portMatch[1], 10);
+          const containerPort = parseInt(portMatch[2], 10);
+          const serviceIndex = services.findIndex(s => s.name === currentService);
+          if (serviceIndex !== -1) {
+            services[serviceIndex].port = hostPort;
+            services[serviceIndex].containerPort = containerPort;
+          }
+          inPortsSection = false; // Only take first port
         }
       }
 
@@ -103,8 +134,106 @@ function generateProjectSlug(projectPath: string): string {
 /**
  * Build an OrbStack URL for a service
  */
-function buildOrbStackUrl(service: string, projectSlug: string): string {
-  return `http://${service}.${projectSlug}.orb.local`;
+function buildOrbStackUrl(service: string, projectSlug: string, containerPort?: number): string {
+  const baseUrl = `http://${service}.${projectSlug}.orb.local`;
+  // Only add port if it's not 80 (default HTTP port)
+  if (containerPort && containerPort !== 80) {
+    return `${baseUrl}:${containerPort}`;
+  }
+  return baseUrl;
+}
+
+/**
+ * Detect which Docker runtime is available (OrbStack or Docker Desktop)
+ * OrbStack is preferred when available
+ */
+function detectDockerRuntime(): DockerRuntimeInfo {
+  let hasOrb = false;
+  let hasDocker = false;
+
+  // Check for OrbStack (macOS only)
+  if (process.platform === 'darwin') {
+    hasOrb = existsSync('/opt/homebrew/bin/orb') || existsSync('/usr/local/bin/orb');
+  }
+
+  // Check for Docker
+  if (process.platform === 'win32') {
+    hasDocker = existsSync('C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe');
+  } else {
+    hasDocker = existsSync('/usr/local/bin/docker') || existsSync('/opt/homebrew/bin/docker') || existsSync('/usr/bin/docker');
+  }
+
+  return {
+    hasOrb,
+    hasDocker,
+    runtime: hasOrb ? 'orb' : hasDocker ? 'docker' : 'none'
+  };
+}
+
+/**
+ * Get the status of a docker compose service
+ * Returns: running, stopped, starting, or unknown
+ */
+function getServiceStatus(
+  worktreePath: string,
+  serviceName: string,
+  runtime: 'orb' | 'docker'
+): 'running' | 'stopped' | 'starting' | 'unknown' {
+  try {
+    // Use docker compose ps to check service status
+    // Use child_process.spawnSync to handle stderr without throwing
+    const { spawnSync } = require('child_process');
+    const result = spawnSync(
+      'docker',
+      ['compose', 'ps', '--format', 'json'],
+      {
+        cwd: worktreePath,
+        encoding: 'utf-8'
+      }
+    );
+
+    // Check if command failed (not just warnings in stderr)
+    if (result.error) {
+      console.warn('[getServiceStatus] Failed to execute docker compose:', result.error);
+      return 'unknown';
+    }
+
+    const output = result.stdout.trim();
+    if (!output) {
+      return 'stopped';
+    }
+
+    // Parse JSON output - docker compose returns one JSON object per line
+    const lines = output.split('\n').filter((line: string) => line.trim());
+    if (lines.length === 0) {
+      return 'stopped';
+    }
+
+    // Parse each line and find our service
+    for (const line of lines) {
+      try {
+        const service = JSON.parse(line);
+        // Match by Service field (e.g., "backend", "frontend")
+        if (service.Service === serviceName) {
+          // Map docker compose states to our states
+          const state = service.State?.toLowerCase();
+          if (state === 'running') return 'running';
+          if (state === 'exited' || state === 'stopped') return 'stopped';
+          if (state === 'starting' || state === 'created') return 'starting';
+          return 'unknown';
+        }
+      } catch {
+        // Skip invalid JSON lines
+        continue;
+      }
+    }
+
+    // Service not found in running containers = stopped
+    return 'stopped';
+  } catch (error) {
+    console.warn('[getServiceStatus] Failed to get status:', error);
+    return 'unknown';
+  }
 }
 
 /**
@@ -1098,9 +1227,9 @@ export function registerWorktreeHandlers(
   );
 
   /**
-   * Get OrbStack services for a task's project
-   * Discovers services from docker-compose.yml and constructs OrbStack URLs
-   * Falls back to project name if no docker-compose file exists
+   * Get OrbStack services for a task's worktree
+   * Discovers services from docker-compose.yml in the worktree and constructs OrbStack URLs
+   * Falls back to spec name if no docker-compose file exists
    */
   ipcMain.handle(
     IPC_CHANNELS.TASK_GET_ORBSTACK_SERVICES,
@@ -1111,32 +1240,53 @@ export function registerWorktreeHandlers(
           return { success: false, error: 'Task not found' };
         }
 
-        const projectSlug = generateProjectSlug(project.path);
+        // Use worktree path instead of project path
+        const worktreePath = path.join(project.path, '.worktrees', task.specId);
+
+        // Check if worktree exists
+        if (!existsSync(worktreePath)) {
+          return { success: false, error: 'Worktree does not exist for this task' };
+        }
+
+        // Use spec ID as the slug (e.g., "003-add-orbstack-browser-open-capability-for-reviews")
+        const specSlug = task.specId;
         const services: OrbStackService[] = [];
 
-        // Look for docker-compose file
-        const composePath = findComposeFile(project.path);
+        // Look for docker-compose file in worktree
+        const composePath = findComposeFile(worktreePath);
+
+        // Detect Docker runtime availability
+        const runtimeInfo = detectDockerRuntime();
 
         if (composePath) {
           // Parse services from docker-compose file
-          const serviceNames = parseComposeServices(composePath);
+          const composeServices = parseComposeServices(composePath);
 
-          if (serviceNames.length > 0) {
-            // Create OrbStack service entries for each service
-            for (const serviceName of serviceNames) {
+          if (composeServices.length > 0) {
+            // Create OrbStack service entries for each service with status
+            for (const composeService of composeServices) {
+              const status = runtimeInfo.runtime !== 'none'
+                ? getServiceStatus(worktreePath, composeService.name, runtimeInfo.runtime)
+                : 'unknown';
+
               services.push({
-                name: serviceName,
-                url: buildOrbStackUrl(serviceName, projectSlug)
+                name: composeService.name,
+                url: buildOrbStackUrl(composeService.name, specSlug, composeService.containerPort),
+                status,
+                available: runtimeInfo.runtime !== 'none',
+                port: composeService.port
               });
             }
           }
         }
 
-        // Fallback: if no services found, use project name as default
+        // Fallback: if no services found, use spec name as default
         if (services.length === 0) {
           services.push({
-            name: projectSlug,
-            url: buildOrbStackUrl(projectSlug, projectSlug)
+            name: specSlug,
+            url: `http://${specSlug}.orb.local`,
+            status: 'unknown',
+            available: runtimeInfo.runtime !== 'none'
           });
         }
 
@@ -1146,6 +1296,221 @@ export function registerWorktreeHandlers(
         return {
           success: false,
           error: error instanceof Error ? error.message : 'Failed to get OrbStack services'
+        };
+      }
+    }
+  );
+
+  /**
+   * Check Docker/OrbStack availability for a task
+   */
+  ipcMain.handle(
+    IPC_CHANNELS.TASK_ORBSTACK_CHECK_AVAILABILITY,
+    async (_, taskId: string): Promise<IPCResult<DockerRuntimeInfo>> => {
+      try {
+        const { task, project } = findTaskAndProject(taskId);
+        if (!task || !project) {
+          return { success: false, error: 'Task not found' };
+        }
+
+        const worktreePath = path.join(project.path, '.worktrees', task.specId);
+
+        // Check if worktree exists
+        if (!existsSync(worktreePath)) {
+          return { success: false, error: 'Worktree does not exist' };
+        }
+
+        // Check if docker-compose.yml exists
+        const composePath = findComposeFile(worktreePath);
+        if (!composePath) {
+          return {
+            success: true,
+            data: { hasOrb: false, hasDocker: false, runtime: 'none' }
+          };
+        }
+
+        // Detect runtime
+        const runtimeInfo = detectDockerRuntime();
+        return { success: true, data: runtimeInfo };
+      } catch (error) {
+        console.error('Failed to check OrbStack availability:', error);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to check availability'
+        };
+      }
+    }
+  );
+
+  /**
+   * Get the status of a specific service
+   */
+  ipcMain.handle(
+    IPC_CHANNELS.TASK_ORBSTACK_GET_SERVICE_STATUS,
+    async (_, taskId: string, serviceName: string): Promise<IPCResult<{
+      status: 'running' | 'stopped' | 'starting' | 'stopping' | 'unknown';
+      available: boolean;
+    }>> => {
+      try {
+        const { task, project } = findTaskAndProject(taskId);
+        if (!task || !project) {
+          return { success: false, error: 'Task not found' };
+        }
+
+        const worktreePath = path.join(project.path, '.worktrees', task.specId);
+
+        // Check runtime
+        const runtimeInfo = detectDockerRuntime();
+        if (runtimeInfo.runtime === 'none') {
+          return {
+            success: true,
+            data: { status: 'unknown', available: false }
+          };
+        }
+
+        const status = getServiceStatus(worktreePath, serviceName, runtimeInfo.runtime);
+
+        return {
+          success: true,
+          data: { status, available: true }
+        };
+      } catch (error) {
+        console.error('Failed to get service status:', error);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to get service status'
+        };
+      }
+    }
+  );
+
+  /**
+   * Start a docker compose service
+   */
+  ipcMain.handle(
+    IPC_CHANNELS.TASK_ORBSTACK_START_SERVICE,
+    async (_, taskId: string, serviceName: string): Promise<IPCResult<{
+      success: boolean;
+      message: string;
+    }>> => {
+      try {
+        const { task, project } = findTaskAndProject(taskId);
+        if (!task || !project) {
+          return { success: false, error: 'Task not found' };
+        }
+
+        const worktreePath = path.join(project.path, '.worktrees', task.specId);
+
+        // Check runtime
+        const runtimeInfo = detectDockerRuntime();
+        if (runtimeInfo.runtime === 'none') {
+          return {
+            success: false,
+            error: 'Docker or OrbStack not available'
+          };
+        }
+
+        // Start service in background
+        const { spawnSync } = require('child_process');
+        const result = spawnSync(
+          'docker',
+          ['compose', 'up', '-d', serviceName],
+          {
+            cwd: worktreePath,
+            encoding: 'utf-8'
+          }
+        );
+
+        if (result.error) {
+          return {
+            success: false,
+            error: `Failed to start service: ${result.error.message}`
+          };
+        }
+
+        // Check if there were errors in stderr (excluding warnings)
+        if (result.status !== 0) {
+          return {
+            success: false,
+            error: `Failed to start service: ${result.stderr || 'Unknown error'}`
+          };
+        }
+
+        return {
+          success: true,
+          data: { success: true, message: `Service ${serviceName} started` }
+        };
+      } catch (error) {
+        console.error('Failed to start service:', error);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to start service'
+        };
+      }
+    }
+  );
+
+  /**
+   * Stop a docker compose service
+   */
+  ipcMain.handle(
+    IPC_CHANNELS.TASK_ORBSTACK_STOP_SERVICE,
+    async (_, taskId: string, serviceName: string): Promise<IPCResult<{
+      success: boolean;
+      message: string;
+    }>> => {
+      try {
+        const { task, project } = findTaskAndProject(taskId);
+        if (!task || !project) {
+          return { success: false, error: 'Task not found' };
+        }
+
+        const worktreePath = path.join(project.path, '.worktrees', task.specId);
+
+        // Check runtime
+        const runtimeInfo = detectDockerRuntime();
+        if (runtimeInfo.runtime === 'none') {
+          return {
+            success: false,
+            error: 'Docker or OrbStack not available'
+          };
+        }
+
+        // Stop service
+        const { spawnSync } = require('child_process');
+        const result = spawnSync(
+          'docker',
+          ['compose', 'stop', serviceName],
+          {
+            cwd: worktreePath,
+            encoding: 'utf-8'
+          }
+        );
+
+        if (result.error) {
+          return {
+            success: false,
+            error: `Failed to stop service: ${result.error.message}`
+          };
+        }
+
+        // Check if there were errors in stderr (excluding warnings)
+        if (result.status !== 0) {
+          return {
+            success: false,
+            error: `Failed to stop service: ${result.stderr || 'Unknown error'}`
+          };
+        }
+
+        return {
+          success: true,
+          data: { success: true, message: `Service ${serviceName} stopped` }
+        };
+      } catch (error) {
+        console.error('Failed to stop service:', error);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to stop service'
         };
       }
     }

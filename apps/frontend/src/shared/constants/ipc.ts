@@ -40,6 +40,10 @@ export const IPC_CHANNELS = {
   TASK_ARCHIVE: 'task:archive',
   TASK_UNARCHIVE: 'task:unarchive',
   TASK_GET_ORBSTACK_SERVICES: 'task:getOrbStackServices',  // Get OrbStack services for browser preview
+  TASK_ORBSTACK_CHECK_AVAILABILITY: 'task:orbstackCheckAvailability',  // Check if Docker/OrbStack available
+  TASK_ORBSTACK_GET_SERVICE_STATUS: 'task:orbstackGetServiceStatus',   // Get status for specific service
+  TASK_ORBSTACK_START_SERVICE: 'task:orbstackStartService',            // Start docker compose service
+  TASK_ORBSTACK_STOP_SERVICE: 'task:orbstackStopService',              // Stop service
 
   // Task events (main -> renderer)
   TASK_PROGRESS: 'task:progress',

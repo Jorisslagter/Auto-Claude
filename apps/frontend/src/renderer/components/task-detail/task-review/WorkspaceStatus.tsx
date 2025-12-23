@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   GitBranch,
   FileCode,
@@ -15,10 +15,13 @@ import {
   GitCommit,
   Terminal,
   Globe,
-  ChevronDown
+  ChevronDown,
+  Play,
+  Square
 } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Checkbox } from '../../ui/checkbox';
+import { Badge } from '../../ui/badge';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -66,11 +69,21 @@ export function WorkspaceStatus({
 }: WorkspaceStatusProps) {
   // State for OrbStack services
   const [orbStackServices, setOrbStackServices] = useState<OrbStackService[]>([]);
+  const [dockerAvailable, setDockerAvailable] = useState<boolean>(false);
+  const [dockerRuntime, setDockerRuntime] = useState<'orb' | 'docker' | 'none'>('none');
 
-  // Fetch OrbStack services when component mounts
+  // Fetch availability + services on mount
   useEffect(() => {
-    const fetchServices = async () => {
+    const fetchServicesAndStatus = async () => {
       try {
+        // Check Docker/OrbStack availability
+        const availResult = await window.electronAPI.checkOrbStackAvailability(task.id);
+        if (availResult.success && availResult.data) {
+          setDockerRuntime(availResult.data.runtime);
+          setDockerAvailable(availResult.data.runtime !== 'none');
+        }
+
+        // Fetch services list
         const result = await window.electronAPI.getOrbStackServices(task.id);
         if (result.success && result.data) {
           setOrbStackServices(result.data);
@@ -79,12 +92,83 @@ export function WorkspaceStatus({
         // Silently fail - button just won't appear if services can't be fetched
       }
     };
-    fetchServices();
+    fetchServicesAndStatus();
   }, [task.id]);
+
+  // Poll status every 10 seconds
+  useEffect(() => {
+    if (!dockerAvailable || orbStackServices.length === 0) return;
+
+    const pollStatus = async () => {
+      try {
+        const updatedServices = await Promise.all(
+          orbStackServices.map(async (service) => {
+            const statusResult = await window.electronAPI.getOrbStackServiceStatus(
+              task.id,
+              service.name
+            );
+
+            if (statusResult.success && statusResult.data) {
+              return { ...service, status: statusResult.data.status };
+            }
+            return service;
+          })
+        );
+
+        setOrbStackServices(updatedServices);
+      } catch {
+        // Silently fail - polling errors shouldn't disrupt UI
+      }
+    };
+
+    pollStatus();
+    const interval = setInterval(pollStatus, 10000);
+
+    return () => clearInterval(interval);
+  }, [task.id, dockerAvailable, orbStackServices.length]);
 
   // Handle opening a service URL in the browser
   const handleOpenInBrowser = (service: OrbStackService) => {
     window.electronAPI.openExternal(service.url);
+  };
+
+  // Handle starting a service
+  const handleStartService = async (service: OrbStackService) => {
+    await window.electronAPI.startOrbStackService(task.id, service.name);
+    setOrbStackServices(prev =>
+      prev.map(s => s.name === service.name ? { ...s, status: 'starting' as const } : s)
+    );
+  };
+
+  // Handle stopping a service
+  const handleStopService = async (service: OrbStackService) => {
+    await window.electronAPI.stopOrbStackService(task.id, service.name);
+    setOrbStackServices(prev =>
+      prev.map(s => s.name === service.name ? { ...s, status: 'stopping' as const } : s)
+    );
+  };
+
+  // Get status badge for a service
+  const getStatusBadge = (service: OrbStackService) => {
+    if (!service.available) return null;
+
+    const statusConfig = {
+      running: { variant: 'default' as const, icon: null, className: 'bg-green-500/20 text-green-400 border-green-500/30' },
+      stopped: { variant: 'destructive' as const, icon: null, className: '' },
+      starting: { variant: 'secondary' as const, icon: Loader2, className: 'bg-blue-500/20 text-blue-400 border-blue-500/30' },
+      stopping: { variant: 'secondary' as const, icon: Loader2, className: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30' },
+      unknown: { variant: 'secondary' as const, icon: null, className: '' }
+    };
+
+    const config = statusConfig[service.status];
+    const IconComponent = config.icon;
+
+    return (
+      <Badge variant={config.variant} className={cn('text-[10px] px-1.5 py-0.5 ml-1', config.className)}>
+        {IconComponent && <IconComponent className="h-2.5 w-2.5 animate-spin mr-0.5" />}
+        {service.status}
+      </Badge>
+    );
   };
 
   const hasGitConflicts = mergePreview?.gitConflicts?.hasConflicts;
@@ -136,26 +220,59 @@ export function WorkspaceStatus({
                 <Terminal className="h-3.5 w-3.5" />
               </Button>
             )}
-            {/* Open in Browser button - single service or dropdown for multiple */}
+            {/* Service controls - single service with dropdown */}
             {orbStackServices.length === 1 && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => handleOpenInBrowser(orbStackServices[0])}
-                className="h-7 px-2"
-                title={`Open ${orbStackServices[0].name} in browser`}
-              >
-                <Globe className="h-3.5 w-3.5" />
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={!dockerAvailable}
+                    className="h-7 px-2"
+                    title={!dockerAvailable ? 'Docker/OrbStack not available' : orbStackServices[0].name}
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    {getStatusBadge(orbStackServices[0])}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => handleOpenInBrowser(orbStackServices[0])}>
+                    <ExternalLink className="h-3.5 w-3.5 mr-2" />
+                    Open in Browser
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={(e) => {
+                      e.preventDefault();
+                      handleStartService(orbStackServices[0]);
+                    }}
+                    disabled={orbStackServices[0].status === 'running' || orbStackServices[0].status === 'starting'}
+                  >
+                    <Play className="h-3.5 w-3.5 mr-2" />
+                    Start Service
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={(e) => {
+                      e.preventDefault();
+                      handleStopService(orbStackServices[0]);
+                    }}
+                    disabled={orbStackServices[0].status === 'stopped' || orbStackServices[0].status === 'stopping'}
+                  >
+                    <Square className="h-3.5 w-3.5 mr-2" />
+                    Stop Service
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
+            {/* Multiple services - dropdown with all services */}
             {orbStackServices.length > 1 && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant="ghost"
                     size="sm"
+                    disabled={!dockerAvailable}
                     className="h-7 px-2"
-                    title="Open in browser"
+                    title={!dockerAvailable ? 'Docker/OrbStack not available' : 'Services'}
                   >
                     <Globe className="h-3.5 w-3.5" />
                     <ChevronDown className="h-3 w-3 ml-0.5" />
@@ -163,13 +280,41 @@ export function WorkspaceStatus({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   {orbStackServices.map((service) => (
-                    <DropdownMenuItem
-                      key={service.name}
-                      onClick={() => handleOpenInBrowser(service)}
-                    >
-                      <ExternalLink className="h-3.5 w-3.5 mr-2" />
-                      {service.name}
-                    </DropdownMenuItem>
+                    <React.Fragment key={service.name}>
+                      <div className="px-2 py-1.5 text-xs font-medium flex items-center justify-between">
+                        <span className="flex items-center gap-1.5">
+                          {service.name}
+                          {service.port && (
+                            <span className="text-muted-foreground font-normal">:{service.port}</span>
+                          )}
+                        </span>
+                        {getStatusBadge(service)}
+                      </div>
+                      <DropdownMenuItem onClick={() => handleOpenInBrowser(service)}>
+                        <ExternalLink className="h-3.5 w-3.5 mr-2" />
+                        Open
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onSelect={(e) => {
+                          e.preventDefault();
+                          handleStartService(service);
+                        }}
+                        disabled={service.status === 'running' || service.status === 'starting'}
+                      >
+                        <Play className="h-3.5 w-3.5 mr-2" />
+                        Start
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onSelect={(e) => {
+                          e.preventDefault();
+                          handleStopService(service);
+                        }}
+                        disabled={service.status === 'stopped' || service.status === 'stopping'}
+                      >
+                        <Square className="h-3.5 w-3.5 mr-2" />
+                        Stop
+                      </DropdownMenuItem>
+                    </React.Fragment>
                   ))}
                 </DropdownMenuContent>
               </DropdownMenu>

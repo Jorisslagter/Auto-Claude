@@ -2,6 +2,8 @@
  * Mock implementation for workspace management operations
  */
 
+import type { OrbStackService, IPCResult } from '../../../shared/types';
+
 export const workspaceMock = {
   getWorktreeStatus: async () => ({
     success: true,
@@ -69,11 +71,11 @@ export const workspaceMock = {
     }
   }),
 
-  getOrbStackServices: async () => ({
+  getOrbStackServices: async (): Promise<IPCResult<OrbStackService[]>> => ({
     success: true,
     data: [
-      { name: 'web', url: 'http://web.mock-project.orb.local' },
-      { name: 'api', url: 'http://api.mock-project.orb.local' }
+      { name: 'web', url: 'http://web.mock-project.orb.local', status: 'unknown', available: false },
+      { name: 'api', url: 'http://api.mock-project.orb.local', status: 'unknown', available: false }
     ]
   })
 };

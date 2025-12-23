@@ -321,6 +321,7 @@ export function TaskCard({ task, onClick }: TaskCardProps) {
               subtasks={task.subtasks}
               isStuck={isStuck}
               isRunning={isRunning}
+              isPermanentlyFailed={!isRunning && executionPhase === 'failed'}
             />
           </div>
         )}
